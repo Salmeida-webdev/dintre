@@ -21,8 +21,11 @@ const day = (offset = 0) => {
   value.setUTCDate(value.getUTCDate() + offset);
   return value.toISOString().slice(0, 10);
 };
-const json = (data: unknown, status = 200, headers?: HeadersInit) =>
-  Response.json(data, { status, headers: { "Cache-Control": "no-store", ...headers } });
+const json = (data: unknown, status = 200, headers?: HeadersInit) => {
+  const responseHeaders = new Headers(headers);
+  responseHeaders.set("Cache-Control", "no-store");
+  return Response.json(data, { status, headers: responseHeaders });
+};
 const fail = (message: string, status = 400) => json({ error: message }, status);
 const id = () => crypto.randomUUID();
 const db = () => {

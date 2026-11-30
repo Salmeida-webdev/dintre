@@ -6,7 +6,7 @@ const upstream = "https://dintre-api.syntra-b2b.workers.dev";
 await mkdir(output, { recursive: true });
 await writeFile(
   new URL("_redirects", output),
-  `/* ${upstream}/:splat 200!\n`,
+  `/api/* https://dintre-auth-proxy.syntra-b2b.workers.dev/api/:splat 200!\n/* ${upstream}/:splat 200!\n`,
   "utf8",
 );
 await writeFile(
