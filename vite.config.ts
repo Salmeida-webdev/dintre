@@ -6,8 +6,7 @@ import { configureToolEnvironment } from "./scripts/tool-environment.mjs";
 import { sites } from "./scripts/vite/sites-vite-plugin";
 import { connectorPreview } from "./scripts/vite/connector-preview-plugin.mjs";
 
-const SITE_CREATOR_PLACEHOLDER_DATABASE_ID =
-  "00000000-0000-4000-8000-000000000000";
+const DINTRE_D1_DATABASE_ID = "a4a3e69a-e33d-4ee6-ab62-042e42dc01bf";
 
 const { d1, r2 } = hostingConfig;
 
@@ -22,8 +21,8 @@ const localBindingConfig = {
     ? [
         {
           binding: d1,
-          database_name: "site-creator-d1",
-          database_id: SITE_CREATOR_PLACEHOLDER_DATABASE_ID,
+          database_name: "dintre-prod",
+          database_id: DINTRE_D1_DATABASE_ID,
         },
       ]
     : [],
