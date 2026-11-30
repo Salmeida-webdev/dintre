@@ -11,6 +11,7 @@
 
 # Generated builds and framework state
 /dist/
+/dist-netlify/
 /.next/
 /.vinext/
 /out/
@@ -33,6 +34,7 @@ yarn-error.log*
 
 # Checkout-local tool state
 /.wrangler/
+/.netlify/
 /.sites-runtime/
 
 # Workspace scaffolding and publication archives

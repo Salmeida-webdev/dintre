@@ -55,11 +55,8 @@ async function digest(token: string) {
   return Array.from(new Uint8Array(hash), (value) => value.toString(16).padStart(2, "0")).join("");
 }
 async function currentSession(request: Request): Promise<Session | null> {
-  // The demo client keeps its short-lived credential in sessionStorage so the
-  // same authenticated flow works in the managed preview and on the published
-  // Site, even when the platform's internal request hop drops cookies.
-  const bearer = request.headers.get("Authorization")?.match(/^Bearer\s+(.+)$/i)?.[1];
-  const token = bearer ?? readCookie(request, cookieName(request));
+  // Keep session credentials in an HttpOnly cookie, outside JavaScript access.
+  const token = readCookie(request, cookieName(request));
   if (!token) return null;
   const tokenHash = await digest(token);
   const session = await first<Session & { expires_at: number }>(
@@ -72,26 +69,16 @@ async function currentSession(request: Request): Promise<Session | null> {
   }
   return session;
 }
+let seedPromise: Promise<void> | null = null;
+async function ensureDemoSeeded() {
+  if (!seedPromise) {
+    seedPromise = seedDemo().catch((error) => { seedPromise = null; throw error; });
+  }
+  return seedPromise;
+}
 async function seedDemo() {
   const existing = await first<{ total: number }>("SELECT COUNT(*) AS total FROM employees");
-  if ((existing?.total ?? 0) > 0) {
-    await db().batch([
-      prep("UPDATE onboarding_tasks SET title='Ativar acessos internos' WHERE id='on-03'"),
-      prep("UPDATE requests SET details='A marcação de entrada do dia anterior não apareceu no espelho de jornada.' WHERE id='req-02'"),
-      prep("UPDATE requests SET details='Solicito uma declaração simples de vínculo.' WHERE id='req-03'"),
-      prep("UPDATE documents SET name='Termo de confidencialidade' WHERE id='doc-01'"),
-      prep("UPDATE documents SET name='Comprovante de endereço',file_label='Documento em PDF' WHERE id='doc-02'"),
-      prep("UPDATE documents SET file_label='Documento restrito' WHERE id IN ('doc-03','doc-06')"),
-      prep("UPDATE documents SET name='Acordo de trabalho' WHERE id='doc-06'"),
-      prep("UPDATE documents SET file_label='Documento em PDF' WHERE id IN ('doc-01','doc-04','doc-05')"),
-      prep("UPDATE policies SET body='Acordos simples para uma rotina respeitosa, inclusiva e colaborativa. Consulte a versão oficial da organização antes de aplicar estas orientações.' WHERE id='pol-01'"),
-      prep("UPDATE offboardings SET reason_demo='Encerramento de vínculo' WHERE id='off-01'"),
-      prep("UPDATE offboarding_tasks SET title='Devolver equipamento corporativo' WHERE id='offtask-02'"),
-      prep("UPDATE offboarding_tasks SET title='Revogar acessos internos' WHERE id='offtask-03'"),
-      prep("UPDATE audit_logs SET summary='Base inicial carregada.',entity_id='base-inicial' WHERE entity_id='demo' AND action='seed'"),
-    ]);
-    return;
-  }
+  if ((existing?.total ?? 0) > 0) return;
   const stamp = now();
   const people = [
     ["emp-001","Helena Martins","helena@dintre.demo","Gerente de Pessoas","Pessoas",null,"CLT","2022-03-14","Ativa","São Paulo","/images/people/helena.webp","rh"],
@@ -229,12 +216,8 @@ function employeeScope(user: Session) {
   if (user.role === "gestor") return { sql: "employee_id IN (SELECT id FROM employees WHERE id = ? OR manager_id = ?)", params: [user.id, user.id] };
   return { sql: "employee_id = ?", params: [user.id] };
 }
-function canAccessEmployee(user: Session, employeeId: string) {
-  if (user.role === "rh" || user.id === employeeId) return true;
-  return false;
-}
 async function visible(request: Request) {
-  await seedDemo();
+  await ensureDemoSeeded();
   const session = await currentSession(request);
   return session;
 }
@@ -316,7 +299,8 @@ function validText(value: unknown, min: number, max: number) {
 }
 function validDate(value: unknown) {
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
-  return value;
+  const parsed = new Date(`${value}T00:00:00.000Z`);
+  return Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== value ? null : value;
 }
 async function action(user: Session, body: Record<string, unknown>) {
   const kind = body.kind;
@@ -329,6 +313,7 @@ async function action(user: Session, body: Record<string, unknown>) {
     const startDate = body.startDate == null || body.startDate === "" ? null : validDate(body.startDate);
     const endDate = body.endDate == null || body.endDate === "" ? null : validDate(body.endDate);
     if (body.startDate && !startDate || body.endDate && !endDate) return fail("Use datas válidas para o período.");
+    if (startDate && endDate && endDate < startDate) return fail("A data final não pode ser anterior à inicial.");
     if (user.role === "rh" && typeof body.employeeId === "string") {
       const exists = await first("SELECT id FROM employees WHERE id = ?", body.employeeId);
       if (!exists) return fail("Colaborador não encontrado.", 404);
@@ -368,6 +353,7 @@ async function action(user: Session, body: Record<string, unknown>) {
     const contractType = ["CLT","PJ","Estágio","Temporário"].includes(String(body.contractType)) ? String(body.contractType) : null;
     if (!name || !title || !department || !email || !hiredAt || !managerId || !contractType || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return fail("Preencha os campos obrigatórios com dados válidos.");
     if (!email.endsWith("@dintre.local")) return fail("Use o domínio interno @dintre.local.");
+    if (await first("SELECT id FROM employees WHERE email=?", email)) return fail("Já existe um colaborador com este e-mail.", 409);
     const manager = await first("SELECT id FROM employees WHERE id=? AND status='Ativa'", managerId);
     if (!manager) return fail("Selecione um gestor ativo.");
     const employeeId = id();
@@ -404,6 +390,7 @@ async function action(user: Session, body: Record<string, unknown>) {
     const taskId = validText(body.id,3,80);
     const task = taskId ? await first<{employee_id:string;title:string;owner_role:string;status:string}>("SELECT employee_id,title,owner_role,status FROM onboarding_tasks WHERE id=?",taskId) : null;
     if (!task) return fail("Etapa não encontrada.",404);
+    if (task.status === "Concluída") return fail("Esta etapa já foi concluída.",409);
     if (user.role === "colaborador" && task.employee_id !== user.id) return fail("Esta etapa não pertence ao seu perfil.",403);
     if (user.role === "gestor") {
       const employee = await first<{manager_id:string|null}>("SELECT manager_id FROM employees WHERE id=?",task.employee_id);
@@ -418,8 +405,9 @@ async function action(user: Session, body: Record<string, unknown>) {
   }
   if (kind === "training.complete") {
     const trainingId = validText(body.id,3,80);
-    const training = trainingId ? await first<{employee_id:string;title:string}>("SELECT employee_id,title FROM training_assignments WHERE id=?",trainingId) : null;
+    const training = trainingId ? await first<{employee_id:string;title:string;status:string}>("SELECT employee_id,title,status FROM training_assignments WHERE id=?",trainingId) : null;
     if (!training) return fail("Treinamento não encontrado.",404);
+    if (training.status === "Concluído") return fail("Este treinamento já foi concluído.",409);
     if (user.role === "colaborador" && training.employee_id !== user.id) return fail("Treinamento fora do seu perfil.",403);
     if (user.role === "gestor") {
       const employee = await first<{manager_id:string|null}>("SELECT manager_id FROM employees WHERE id=?",training.employee_id);
@@ -471,11 +459,19 @@ async function action(user: Session, body: Record<string, unknown>) {
     return json({ok:true,id:offId});
   }
   if (kind === "offboarding.complete") {
-    if (user.role !== "rh") return fail("Somente RH pode atualizar o checklist de desligamento.",403);
     const taskId=validText(body.id,3,80);
-    const task=taskId ? await first<{title:string;offboarding_id:string}>("SELECT title,offboarding_id FROM offboarding_tasks WHERE id=?",taskId) : null;
+    const task=taskId ? await first<{title:string;offboarding_id:string;owner_role:string;status:string;employee_id:string}>("SELECT t.title,t.offboarding_id,t.owner_role,t.status,o.employee_id FROM offboarding_tasks t JOIN offboardings o ON o.id=t.offboarding_id WHERE t.id=?",taskId) : null;
     if (!task) return fail("Etapa não encontrada.",404);
-    await run("UPDATE offboarding_tasks SET status='Concluída',completed_at=? WHERE id=?",now(),taskId);
+    if (task.status === "Concluída") return fail("Esta etapa já foi concluída.",409);
+    if (user.role === "gestor") {
+      const employee = await first<{manager_id:string|null}>("SELECT manager_id FROM employees WHERE id=?",task.employee_id);
+      if (task.owner_role !== "gestor" || employee?.manager_id !== user.id) return fail("Esta etapa está fora da sua responsabilidade.",403);
+    } else if (user.role === "colaborador") {
+      if (task.owner_role !== "colaborador" || task.employee_id !== user.id) return fail("Esta etapa não pertence ao seu perfil.",403);
+    } else if (user.role !== "rh") {
+      return fail("Perfil sem permissão para esta etapa.",403);
+    }
+    await run("UPDATE offboarding_tasks SET status='Concluída',completed_at=? WHERE id=? AND status!='Concluída'",now(),taskId);
     const pending=await first<{total:number}>("SELECT COUNT(*) AS total FROM offboarding_tasks WHERE offboarding_id=? AND status!='Concluída'",task.offboarding_id);
     if ((pending?.total??0)===0) {
       await run("UPDATE offboardings SET status='Concluído',completed_at=? WHERE id=?",now(),task.offboarding_id);
@@ -529,13 +525,13 @@ async function action(user: Session, body: Record<string, unknown>) {
 }
 function assertSameOrigin(request: Request) {
   const origin = request.headers.get("Origin");
-  return !origin || origin === new URL(request.url).origin;
+  return !origin || origin === new URL(request.url).origin || origin === "https://dintre.netlify.app";
 }
 export async function GET(request: Request) {
   try {
     const url = new URL(request.url);
     if (url.pathname === "/api/session") {
-      await seedDemo();
+      await ensureDemoSeeded();
       const user = await currentSession(request);
       // An unauthenticated visit to the login screen is a normal state, not an
       // API error; returning 200 keeps the client from showing a stale warning.
@@ -556,7 +552,7 @@ export async function POST(request: Request) {
   try {
     const url = new URL(request.url);
     if (url.pathname === "/api/session") {
-      await seedDemo();
+      await ensureDemoSeeded();
       const body=await request.json() as {role?:unknown};
       const role=body.role as Role;
       if(!Object.hasOwn(demoProfiles,role)) return fail("Perfil de acesso inválido.");
@@ -575,7 +571,7 @@ export async function POST(request: Request) {
       const headers=new Headers();
       const cookie = cookieName(request);
       headers.append("Set-Cookie",`${cookie}=${token}; Max-Age=28800; Path=/; HttpOnly;${cookie.startsWith("__Host-") ? " Secure;" : ""} SameSite=Strict`);
-      return json({user:{...employee,role},token},200,headers);
+      return json({user:{...employee,role}},200,headers);
     }
     if(url.pathname==="/api/actions"){
       const user=await visible(request);
@@ -601,9 +597,13 @@ export async function DELETE(request: Request) {
         await recordAudit(session as Session,"sign_out","session",session.id,"Saiu do portal.");
       }
     }
-    return json({ok:true},200,{ "Set-Cookie": `${COOKIE}=; Max-Age=0; Path=/; HttpOnly; Secure; SameSite=Strict` });
+    const cookie = cookieName(request);
+    const secure = cookie.startsWith("__Host-") ? " Secure;" : "";
+    return json({ok:true},200,{ "Set-Cookie": `${cookie}=; Max-Age=0; Path=/; HttpOnly;${secure} SameSite=Strict` });
   } catch {
-    return json({ok:true},200,{ "Set-Cookie": `${COOKIE}=; Max-Age=0; Path=/; HttpOnly; Secure; SameSite=Strict` });
+    const cookie = cookieName(request);
+    const secure = cookie.startsWith("__Host-") ? " Secure;" : "";
+    return json({ok:true},200,{ "Set-Cookie": `${cookie}=; Max-Age=0; Path=/; HttpOnly;${secure} SameSite=Strict` });
   }
 }
 

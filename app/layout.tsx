@@ -4,7 +4,7 @@ import "./globals.css";
 export const metadata: Metadata = {
   title: "Dintre · Jornada do colaborador",
   description: "Gestão de RH, admissão, onboarding, solicitações e desligamento em um único espaço.",
-  metadataBase: new URL("https://dintre-jornada-colaborador.boundlessanchovy32.chatgpt.site"),
+  metadataBase: new URL("https://dintre.netlify.app"),
   icons: { icon: "/favicon.svg", shortcut: "/favicon.svg" },
 };
 

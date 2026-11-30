@@ -1,43 +1,49 @@
 # Dintre — jornada do colaborador
 
-Sistema demonstrativo de gestão de RH para acompanhar a jornada interna do colaborador, da admissão ao desligamento. O ambiente usa exclusivamente registros fictícios e oferece visões distintas para RH, gestores e colaboradores.
+Sistema demonstrativo de gestão de RH para organizar a jornada interna da admissão ao desligamento. Todo o conteúdo de pessoas e processos é fictício; não use dados reais de trabalhadores.
 
 ## O que o sistema demonstra
 
-- Cadastro e consulta de colaboradores com acesso por perfil.
-- Admissão, integração e desligamento com responsáveis, prazos e etapas acompanháveis.
-- Solicitações internas com aprovação ou devolução justificada.
-- Documentos, treinamentos, ponto demonstrativo, comunicados e políticas.
-- Alertas configuráveis e explicáveis, mais histórico das ações relevantes.
+- Perfis de demonstração para RH, gestor e colaborador, com visões e ações diferentes.
+- Admissão, onboarding, solicitações, ponto demonstrativo, documentos, treinamentos e desligamentos.
+- Aprovações com justificativa e histórico de ações relevantes.
+- Alertas por prazo configurável, sem decisões automáticas sobre pessoas.
+- Dados persistidos em Cloudflare D1.
 
-## Tecnologias
+Não há integração com folha, eSocial, relógio de ponto ou serviços pagos de IA.
 
-- React, TypeScript e Vinext.
-- Cloudflare Workers e D1 para API e persistência demonstrativa.
-- Drizzle ORM para o esquema SQLite/D1.
+## Arquitetura de publicação
 
-Não há integração com folha, eSocial, relógio de ponto ou serviços pagos de IA. As automações apenas sinalizam prazos e pendências; não tomam decisões sobre pessoas.
+A aplicação e a API executam em um Cloudflare Worker com binding direto para o D1 `dintre-prod`. A Netlify publica apenas o proxy de entrada para manter `https://dintre.netlify.app` como endereço do sistema. Esse desenho evita armazenar uma chave de API da Cloudflare na Netlify.
 
-## Execução local
+O Worker envia cabeçalhos de segurança com CSP por requisição e nonce. O app usa sessões demonstrativas em cookies `HttpOnly`, `Secure` e `SameSite` em produção. O banco recebe registros fictícios no primeiro acesso, se estiver vazio.
 
-Requisitos: Node.js 22.13 ou superior.
+## Desenvolvimento e validação
+
+Requisito: Node.js 22.13 ou superior.
 
 ```sh
 npm ci
 npm run dev
 ```
 
-Para gerar o build de produção do Worker:
+Build do Worker Cloudflare:
 
 ```sh
 npm run build
 ```
 
-As migrações SQL ficam em `drizzle/`. O banco local de desenvolvimento é isolado em `.wrangler/` e não deve ser versionado. Credenciais e variáveis locais ficam em `.env*` ou `.dev.vars*`, também ignorados pelo Git.
+Artefato mínimo de proxy da Netlify:
 
-## Demonstração segura
+```sh
+npm run build:netlify-proxy
+```
 
-Use apenas os perfis e registros fictícios fornecidos pelo próprio ambiente. Não insira dados reais de trabalhadores.
+As migrações SQL estão em `drizzle/`. O identificador do D1 usado pelo binding está em `vite.config.ts`; o nome do binding é `DB`. Credenciais locais ficam em `.env*` ou `.dev.vars*`, que não devem ser versionados.
+
+## Demonstração
+
+Os perfis exibidos na entrada são cenários fictícios de apresentação, sem senha. Eles não representam controle de identidade corporativo. Use apenas os dados de demonstração fornecidos e não insira dados reais.
 
 ---
 
